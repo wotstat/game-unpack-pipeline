@@ -23,13 +23,13 @@ from typing import Any, Final, TextIO
 from uncompyle6.main import decompile_file  # type: ignore[import-untyped]
 from uncompyle6.parser import nop_func  # type: ignore[import-untyped]
 from uncompyle6.parsers.parse27 import Python27Parser  # type: ignore[import-untyped]
-from uncompyle6.semantics.consts import TABLE_DIRECT  # type: ignore[import-untyped]
+from uncompyle6.semantics.consts import PRECEDENCE, TABLE_DIRECT  # type: ignore[import-untyped]
 from uncompyle6.semantics.pysource import SourceWalker  # type: ignore[import-untyped]
 from uncompyle6.util import better_repr  # type: ignore[import-untyped]
 from xdis.cross_types import UnicodeForPython3  # type: ignore[import-untyped]
 
 ADAPTER_NAME: Final = "game-downloader-pyc"
-ADAPTER_VERSION: Final = "4"
+ADAPTER_VERSION: Final = "5"
 BACKEND_NAME: Final = "uncompyle6"
 BACKEND_VERSION: Final = "3.9.3"
 TOOL_VERSION: Final = f"{ADAPTER_VERSION}+{BACKEND_NAME}-{BACKEND_VERSION}"
@@ -51,6 +51,9 @@ _GRAMMAR_RULES = """
     return_if_stmt ::= game_downloader_false_expr
     return_if_stmt ::= game_downloader_conditional_expr
     return_if_stmt ::= game_downloader_negated_false_expr
+
+    game_downloader_and_conditional_return ::= expr JUMP_IF_FALSE_OR_POP expr POP_JUMP_IF_FALSE expr JUMP_IF_FALSE_OR_POP expr RETURN_END_IF come_froms expr come_froms RETURN_VALUE
+    return ::= game_downloader_and_conditional_return
 
     game_downloader_nested_lambda ::= expr jmp_false expr return_if_lambda return_stmt_lambda
     if_exp_lambda ::= expr jmp_false expr return_if_lambda game_downloader_nested_lambda LAMBDA_MARKER
@@ -111,6 +114,23 @@ def _python27_literal(value: Any) -> str:
     return str(better_repr(value, (2, 7)))
 
 
+def _and_conditional_return_invalid(
+    _parser: Any,
+    _lhs: str,
+    _token_count: int,
+    _rule: Any,
+    ast: Any,
+    _tokens: Any,
+    _first: int,
+    _last: int,
+) -> bool:
+    # The scanner can emit a COME_FROM at the else branch for both jumps.
+    # Use the actual jump operands to distinguish the else target from the shared return.
+    return_offset = ast[11].off2int()
+    else_offset = ast[9].first_child().off2int()
+    return (ast[1].attr, ast[3].attr, ast[5].attr) != (return_offset, else_offset, return_offset)
+
+
 def _install_patches() -> None:
     global _PATCHED
     if _PATCHED:
@@ -127,6 +147,10 @@ def _install_patches() -> None:
     def patched_grammar(self: Any, tokens: Any, customize: Any) -> None:
         original_grammar(self, tokens, customize)
         self.addRule(_GRAMMAR_RULES, nop_func)
+        self.check_reduce["game_downloader_and_conditional_return"] = "AST"
+        self.reduce_check_table["game_downloader_and_conditional_return"] = (
+            _and_conditional_return_invalid
+        )
 
     Python27Parser.customize_grammar_rules = patched_grammar
 
@@ -181,6 +205,14 @@ def _install_patches() -> None:
                 0,
                 2,
                 5,
+            ),
+            "game_downloader_and_conditional_return": (
+                "%p and (%p and %p if %p else %c)",
+                (0, PRECEDENCE["and"]),
+                (4, PRECEDENCE["and"]),
+                (6, PRECEDENCE["and"]),
+                (2, PRECEDENCE["if_exp"] - 1),
+                9,
             ),
             "game_downloader_nested_lambda": (
                 "%p if %c else %c",

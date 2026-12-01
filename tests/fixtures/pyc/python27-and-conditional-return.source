@@ -1,0 +1,2 @@
+def choose(allowed, use_override, enabled, override, default):
+    return allowed and (enabled and override if use_override else default)

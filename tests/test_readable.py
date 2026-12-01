@@ -944,7 +944,7 @@ def test_uncompyle_adapter_accepts_a_recognized_empty_module(tmp_path: Path) -> 
     executable.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then '
-        "echo 'game-downloader-pyc 4+uncompyle6-3.9.3'; exit 0; fi\n"
+        "echo 'game-downloader-pyc 5+uncompyle6-3.9.3'; exit 0; fi\n"
         "printf '# uncompyle6 version 3.9.3\\n# Python bytecode 2.7\\n\\nreturn\\n'\n"
     )
     executable.chmod(0o755)
@@ -976,7 +976,7 @@ def test_pinned_python27_adapter_matches_control_flow_golden(tmp_path: Path) -> 
     assert diagnostics == (
         "bytecode=python-2.7",
         "magic=03f30d0a",
-        "adapter=game-downloader-pyc-4",
+        "adapter=game-downloader-pyc-5",
         "backend=uncompyle6-3.9.3",
         "removed-decompiler-module-return",
     )
@@ -1003,6 +1003,19 @@ def test_pinned_python27_batch_adapter_matches_single_file_output(tmp_path: Path
 
     assert actual == (expected, expected)
     assert not tuple(tmp_path.glob("pyc-many-*"))
+
+
+def test_python27_batch_decompiles_and_with_conditional_return(tmp_path: Path) -> None:
+    fixture = Path(__file__).parent / "fixtures/pyc/python27-and-conditional-return.source"
+    source = tmp_path / "conditional-return.pyc"
+    source.write_bytes(base64.b64decode(fixture.with_suffix(".pyc.b64").read_bytes()))
+    policy = ReadablePolicy()
+    transformer = Uncompyle6Transformer(policy)
+
+    ((output, _),) = transformer.transform_many(((source, PYTHON_27_MAGIC),), tmp_path)
+
+    assert output == fixture.read_bytes()
+    Python27SourceValidator(policy).validate(output, fixture.name)
 
 
 def test_pyc_batch_manifest_uses_five_minute_file_timeout(tmp_path: Path) -> None:
@@ -1112,7 +1125,7 @@ def test_pinned_python27_adapter_handles_conditional_lambda_with_and_not(
     )
 
     assert output.decode() == (fixture_root / "python27-conditional-lambda.golden").read_text()
-    assert "adapter=game-downloader-pyc-4" in diagnostics
+    assert "adapter=game-downloader-pyc-5" in diagnostics
     assert Python27SourceValidator(ReadablePolicy()).validate(
         output, "python27-conditional-lambda.py"
     ) == (

@@ -95,9 +95,9 @@ class ReadablePolicy(FrozenModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = "wot-readable"
-    version: str = "14"
+    version: str = "15"
     pyc_tool_name: str = "game-downloader-pyc"
-    pyc_tool_version: str = "4+uncompyle6-3.9.3"
+    pyc_tool_version: str = "5+uncompyle6-3.9.3"
     pyc_tool_source: str = "https://github.com/rocky/python-uncompyle6"
     strip_pyc_metadata_headers: bool = True
     pyc_syntax_tool_name: str = PYTHON27_SYNTAX_TOOL.name
@@ -3005,7 +3005,7 @@ def create_readable_implementations(
             configuration=configuration,
         ),
         Stage.TRANSFORM_READABLE: StageImplementation(
-            implementation_version="transform-readable-v7",
+            implementation_version="transform-readable-v8",
             execute=execute_transforms,
             validate=validate_transforms,
             audit=audit_transforms,
