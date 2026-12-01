@@ -2,14 +2,19 @@
   "release_name": "2.4.2.5532",
   "readable_version": "2.4.2.0 #1006",
   "last_run": {
-    "result": "success",
-    "release_name": "2.4.2.5532",
-    "readable_version": "2.4.2.0 #1006",
-    "started_at": "2026-11-27T22:07:21Z",
-    "completed_at": "2026-11-27T22:46:57Z",
-    "duration_seconds": 2376,
-    "run_id": 46074647247,
+    "result": "failure",
+    "release_name": "2.4.2.5543",
+    "readable_version": null,
+    "started_at": "2026-12-01T21:33:54Z",
+    "completed_at": "2026-12-01T22:18:18Z",
+    "duration_seconds": 2664,
+    "run_id": 46750251785,
     "run_attempt": 1,
-    "run_url": "https://github.com/wotstat/game-unpack-pipeline/actions/runs/46074647247"
+    "run_url": "https://github.com/wotstat/game-unpack-pipeline/actions/runs/46750251785"
+  },
+  "retry": {
+    "release_name": "2.4.2.5543",
+    "first_failed_at": "2026-12-01T22:18:18Z",
+    "last_failed_at": "2026-12-01T22:18:18Z"
   }
 }
