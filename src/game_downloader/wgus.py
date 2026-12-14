@@ -785,13 +785,20 @@ def _parse_integrity_check(
             raise ProtocolIncompatibleError(
                 f"unsupported integrity_check Part {raw_part!r}"
             ) from exc
+        # LSTUS can list several mirrors of the same descriptor under one hash.
+        files = _direct_children(torrent, "file")
+        if not files:
+            raise ProtocolIncompatibleError("required XML field 'file' is missing")
         try:
             parsed_torrent = IntegrityTorrent(
                 part=part,
                 version=_required_text(torrent, "version"),
-                descriptor_url=_required_text(torrent, "file"),
+                descriptor_urls=tuple(_element_text(child, "file") for child in files),
                 descriptor_sha256=_required_text(torrent, "hash"),
-                blacklist_url=_optional_text(torrent, "blacklist"),
+                blacklist_urls=tuple(
+                    _element_text(child, "blacklist")
+                    for child in _direct_children(torrent, "blacklist")
+                ),
             )
         except ValidationError as exc:
             raise ProtocolIncompatibleError(

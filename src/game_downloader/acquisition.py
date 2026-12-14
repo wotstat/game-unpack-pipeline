@@ -435,13 +435,13 @@ class AcquisitionPlanner:
         blobs: BlobStore,
     ) -> PartAcquisition:
         descriptor = self._descriptor(
-            (integrity_torrent.descriptor_url,),
+            integrity_torrent.descriptor_urls,
             integrity_torrent.descriptor_sha256,
             blobs,
         )
         seeds = _resolved_web_seeds(
             web_seeds,
-            (integrity_torrent.descriptor_url,),
+            integrity_torrent.descriptor_urls,
             allow_http=self._target.allow_http,
         )
         artifacts: list[AcquisitionArtifact] = []
@@ -775,7 +775,7 @@ def create_acquisition_implementation(
                 raise ValueError("torrent descriptor model does not match its CAS bytes")
 
     return StageImplementation(
-        implementation_version="acquisition-plan-v3",
+        implementation_version="acquisition-plan-v4",
         execute=execute,
         validate=validate,
         configuration={

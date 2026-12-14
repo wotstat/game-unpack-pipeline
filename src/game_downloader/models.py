@@ -274,9 +274,11 @@ class RawProtocolResponse(FrozenModel):
 class IntegrityTorrent(FrozenModel):
     part: PartName
     version: Annotated[str, StringConstraints(min_length=1)]
-    descriptor_url: Annotated[str, StringConstraints(min_length=1)]
+    descriptor_urls: tuple[Annotated[str, StringConstraints(min_length=1)], ...] = Field(
+        min_length=1
+    )
     descriptor_sha256: Sha256
-    blacklist_url: Annotated[str, StringConstraints(min_length=1)] | None = None
+    blacklist_urls: tuple[Annotated[str, StringConstraints(min_length=1)], ...] = ()
 
 
 class IntegrityCheckDocument(FrozenModel):

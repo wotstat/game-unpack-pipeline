@@ -85,6 +85,7 @@ class ScriptedProtocolTransport:
 class ExpectedDescriptorResponse:
     url: str
     body: bytes
+    status_code: int = 200
 
 
 class ScriptedDescriptorTransport:
@@ -98,7 +99,7 @@ class ScriptedDescriptorTransport:
         assert url == expected.url
         self.calls.append(url)
         return TransportResponse(
-            status_code=200,
+            status_code=expected.status_code,
             body=expected.body,
             request_url=url,
             final_url=url,
@@ -273,7 +274,7 @@ def integrity_for_lesta(part: str, version: str) -> bytes:
     )
 
 
-def test_lesta_plan_skips_integrity_for_false_locale_parts(tmp_path: Path) -> None:
+def test_lesta_plan_uses_integrity_mirrors_and_skips_locale_checks(tmp_path: Path) -> None:
     host = "https://lstus-ru.lesta.ru"
     protocol = ScriptedProtocolTransport(
         [
@@ -301,12 +302,12 @@ def test_lesta_plan_skips_integrity_for_false_locale_parts(tmp_path: Path) -> No
             ),
         ]
     )
+    mirror = "https://mirror.example.test/reference/client.torrent"
+    cdn = "https://cdn.example.test/reference/client.torrent"
     descriptors = ScriptedDescriptorTransport(
         [
-            ExpectedDescriptorResponse(
-                "https://cdn.example.test/reference/client.torrent",
-                torrent_fixture("reference-multifile.torrent.b64"),
-            ),
+            ExpectedDescriptorResponse(mirror, b"", status_code=503),
+            ExpectedDescriptorResponse(cdn, torrent_fixture("reference-multifile.torrent.b64")),
             ExpectedDescriptorResponse(
                 "https://cdn.example.test/patch/bundle.torrent",
                 torrent_fixture("install-bundle.torrent.b64"),
@@ -355,9 +356,15 @@ def test_lesta_plan_skips_integrity_for_false_locale_parts(tmp_path: Path) -> No
         PartName.HD_CONTENT,
     }
     assert descriptors.calls == [
-        "https://cdn.example.test/reference/client.torrent",
+        mirror,
+        cdn,
         "https://cdn.example.test/patch/bundle.torrent",
     ]
+    reference = next(d for d in plan.descriptors if d.fetched_url == cdn)
+    assert reference.source_urls == (mirror, cdn)
+    first, second = plan.parts[0].artifacts[0].source_urls
+    assert first.startswith("https://mirror.example.test/reference/")
+    assert second == first.replace("mirror.example.test", "cdn.example.test")
 
 
 def test_descriptor_hash_mismatch_is_artifact_corrupt(tmp_path: Path) -> None:
