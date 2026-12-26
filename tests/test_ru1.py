@@ -87,3 +87,25 @@ def test_benchmark_never_advances_production() -> None:
         assert "!inputs.benchmark" in jobs[name]["if"]
     assert "benchmark" not in jobs["cleanup"]["if"]
     assert "needs.record-status.result == 'success'" in jobs["deploy-status-page"]["if"]
+
+
+def test_status_distinguishes_jwks_outage_from_bad_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("RU1_CONTROL_KEY", "RU1_KNOWN_HOSTS", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+        monkeypatch.setenv(name, "fixture")
+    monkeypatch.setenv("RU1_CONTROL_HOST", "192.0.2.1")
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.invalid/")
+    with (
+        patch("scripts.runner_lifecycle.urllib.request.urlopen") as urlopen,
+        patch("scripts.runner_lifecycle.subprocess.run") as ssh,
+    ):
+        urlopen.return_value.__enter__.return_value.read.return_value = b'{"value":"fixture"}'
+        ssh.return_value.returncode = 1
+        ssh.return_value.stdout = "error:PyJWKClientConnectionError"
+        with pytest.raises(lifecycle.TransientLifecycleError):
+            lifecycle.ru1_request(IDENTITY, "status")
+        ssh.return_value.stdout = "error:InvalidSignatureError"
+        with pytest.raises(lifecycle.LifecycleError, match="InvalidSignatureError") as error:
+            lifecycle.ru1_request(IDENTITY, "status")
+        assert not isinstance(error.value, lifecycle.TransientLifecycleError)

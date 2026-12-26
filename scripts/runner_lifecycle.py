@@ -642,6 +642,8 @@ def ru1_request(identity: ResourceIdentity, operation: str, **fields: object) ->
     reply = result.stdout.strip()
     if result.returncode == 255:
         raise TransientLifecycleError("RU1 SSH connection failed")
+    if operation == "status" and reply == "error:PyJWKClientConnectionError":
+        raise TransientLifecycleError("GitHub OIDC signing keys temporarily unavailable")
     if (
         result.returncode
         or reply
