@@ -5,12 +5,12 @@
     "result": "failure",
     "release_name": null,
     "readable_version": null,
-    "started_at": "2026-12-26T15:41:57Z",
-    "completed_at": "2026-12-26T15:42:44Z",
-    "duration_seconds": 47,
-    "run_id": 51969821657,
+    "started_at": "2026-12-26T15:45:58Z",
+    "completed_at": "2026-12-26T15:46:43Z",
+    "duration_seconds": 45,
+    "run_id": 51970295846,
     "run_attempt": 1,
-    "run_url": "https://github.com/wotstat/game-unpack-pipeline/actions/runs/51969821657"
+    "run_url": "https://github.com/wotstat/game-unpack-pipeline/actions/runs/51970295846"
   },
   "retry": {
     "release_name": "1.47.0.8942",
