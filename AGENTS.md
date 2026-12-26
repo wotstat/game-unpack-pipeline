@@ -16,7 +16,7 @@ runner, вызовом reusable snapshot consumer, cleanup/reconciliation, Teleg
 ```text
 manual workflow_dispatch
   → очередь production-запусков GitHub Actions
-  → provision одной почасовой Aeza VM выбранного тарифа и одноразового SSH-ключа
+  → provision одной временной VM на RU1 или Aeza и одноразового SSH-ключа
   → SSH bootstrap вооружает systemd kill switch и закрывает ingress через nftables
   → четыре JIT runner в game-unpack-pipeline: downloader, wot-src, wot-gui-assets и wotstat-assets
   → встроенные downloader stages на downloader runner
@@ -26,7 +26,7 @@ manual workflow_dispatch
   → cleanup с always()
   → параллельно запись результата run в status и итоговый Telegram-отчёт
   → после status commit сборка и deployment GitHub Pages
-  → workflow_run reconciler подтверждает удаление услуги Aeza и SSH-ключа
+  → workflow_run reconciler подтверждает очистку ресурсов выбранного провайдера
   → recovery alert только при deleted_count > 0
 ```
 
@@ -38,7 +38,7 @@ dispatch-режиме; для dry-run `dispatch_pipelines` нужно явно �
 
 Основной workflow всегда строит полный snapshot до `snapshot`. Dispatch предоставляет
 target, client type, languages,
-выбор `aeza_server` и три независимых переключателя `publish_wot_src`,
+выбор `compute_provider`, `benchmark`, `aeza_server` и три независимых переключателя `publish_wot_src`,
 `publish_wot_gui_assets` и `publish_wotstat_assets`, включённых по умолчанию.
 
 ## Границы компонентов
@@ -71,8 +71,17 @@ workflow или отдельный репозиторий и не перенос
 - `.github/workflows/check-game-releases.yml` запускается по cron `23 * * * *` и вручную. Cron
   проверяет все семь targets с включённым dispatch; ручной запуск имеет отдельные boolean whitelist
   inputs, все семь target-inputs и `dispatch_pipelines: true` по умолчанию. Реальный dispatch всегда
-  использует default branch, `sd`, `ALL` и все три snapshot consumer. Ручной `aeza_server`
-  передаётся во все запускаемые targets. Cron использует `CLTs-5`.
+  использует default branch, `sd`, `ALL` и все три snapshot consumer. Ручные `compute_provider` и
+  `aeza_server` передаются во все запускаемые targets. Cron читает `UNPACK_PROVIDER`,
+  при отсутствии переменной использует Aeza. Тариф для Aeza в cron — `CLTs-5`.
+- RU1 использует KVM, одноразовый qcow2, 8 vCPU, 24 ГиБ RAM и диск 200 ГиБ.
+  Только hosted jobs управления получают Environment `ru1` и OIDC. Контроллер и
+  независимый reaper в `../server-config/ru1-unpack`. Не передавать ключи хоста
+  внутрь VM. Не менять третий компонент имени run без согласованного изменения
+  маршрутизации reconciler. Все провайдеры используют одну очередь.
+- В `benchmark` отключены все consumer, status, Pages и Telegram, сохранены
+  монитор, cleanup и reconciliation. Без benchmark отключение публикаций само
+  по себе не отменяет запись статуса.
 - `aeza_server` — choice из имён `MSKs-5` (Москва Shared, product `157`, group `2`),
   `MSK-5` (Москва Dedicated, `152`/`1`), `WAWs-5` (Варшава Shared, `445`/`77`) и
   `CLTs-5` (по умолчанию, Шарлотт Shared, `341`/`46`). Все профили имеют 16 vCPU, 32 ГБ RAM,
@@ -215,7 +224,7 @@ workflow или отдельный репозиторий и не перенос
   в пределах общего 15-минутного лимита provision. Клиент использует изолированную конфигурацию
   и только выданный ключ. Диагностика показывает безопасную категорию отказа, попытки и elapsed;
   сырой stderr и адрес VM не выводятся. Некорректный локальный ключ/config и host key — fatal.
-- До установки runner вооружается абсолютный systemd timer на четыре часа от начала аренды.
+- На Aeza до установки runner вооружается абсолютный systemd timer на четыре часа от начала аренды.
   Root-файл `0600` содержит общий `AEZA_API_KEY`, ID и имя конкретной VM для kill switch;
   ограничений одним сервером/TTL Aeza не предоставляет, этот риск согласован пользователем.
   Аварийный скрипт проверяет ownership и повторяет DELETE/проверку до подтверждения удаления.
@@ -272,8 +281,8 @@ workflow или отдельный репозиторий и не перенос
 - отдельная telemetry задержек scheduled checker;
 - отдельная release identity сверх `release_name` и внешний планировщик повторов;
 - внешний status store или история запусков вне Git-истории региональных status-файлов;
-- долгоживущие self-hosted runners и постоянная инфраструктура.
-- внешний watchdog или отдельный TTL-reaper вне GitHub Actions и временной VM.
+- долгоживущие self-hosted runners.
+- внешний watchdog для Aeza за пределами GitHub Actions и временной VM.
 
 Не проектировать эти части без нового запроса.
 

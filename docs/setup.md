@@ -1,8 +1,51 @@
 # Настройка и эксплуатация pipeline
 
-`Process game release` создаёт одну платную почасовую VM Aeza и четыре одноразовых JIT runner.
+`Process game release` создаёт одну временную VM на RU1 или Aeza и четыре одноразовых JIT runner.
 `Check game releases` проверяет все семь targets каждый час (`23 * * * *`) и dispatch'ит
 основной workflow для неопубликованных версий с учётом существующего retry state.
+
+## RU1 и выбор площадки
+
+В обеих формах параметр `compute_provider` выбирает `ru1` или `aeza`.
+Cron использует repository variable `UNPACK_PROVIDER`. Если она отсутствует, используется
+`aeza`. Чтобы вернуть расписание на Aeza, задать `UNPACK_PROVIDER=aeza`. Это влияет
+только на будущие проверки. Автоматического заказа платной VM после ошибки RU1 нет.
+
+Для пробного запуска выбрать `Process game release` на main, `compute_provider=ru1`,
+`benchmark=true`, `sd` и `ALL`. Пробный запуск строит полный snapshot, пропускает
+три публикации, status, Pages и обычный Telegram-отчёт. Cleanup и reconciliation
+остаются включены. Отдельное выключение всех трёх consumer в обычном режиме
+сохраняет запись статуса и может продвинуть версию.
+
+Один общий `concurrency.group` с `queue: max` охватывает оба провайдера и все targets.
+Дедлайн начинается при выделении ресурсов. На RU1 есть дополнительная блокировка
+от одновременного создания VM. Если предыдущая VM осталась после аварии, контроллер
+отклонит выделение до очистки. Удаление проверяет Run ID, attempt и UUID.
+Для повторной очистки использовать `Reconcile release resources` с исходной парой
+идентификаторов. Третий компонент имени запуска у RU1 должен оставаться `RU1`,
+по нему reconciler выбирает Environment. Старые названия совместимы с Aeza.
+
+На RU1 используется временный диск qcow2 на основе Ubuntu 24.04, 8 vCPU, 24 ГиБ RAM
+и 200 ГиБ диска. Для HD и при нехватке места на хосте выбирать Aeza.
+Гость выключается по четырёхчасовому таймеру. Независимый systemd timer на хосте
+очищает просроченную VM, включая диск, даже после отмены workflow.
+[Подготовка хоста и восстановление](https://github.com/wotstat/server-config/tree/main/ru1-unpack).
+
+В Environment `ru1` разрешить только ветку `main` и добавить три секрета.
+
+| Secret | Назначение |
+| --- | --- |
+| `RU1_CONTROL_HOST` | IPv4 контроллера |
+| `RU1_CONTROL_KEY` | Отдельный приватный ключ Ed25519 для forced command |
+| `RU1_KNOWN_HOSTS` | Проверенная строка known_hosts для HostKeyAlias `gup-ru1` |
+
+Только GitHub-hosted jobs управления получают эти данные. Контроллер проверяет
+GitHub OIDC с audience `gup-ru1`, привязку к репозиторию, ветке, workflow, событию,
+Environment и попытке запуска. Reconciler может только удалять. Одноразовый SSH-ключ
+гостя остаётся на RU1 до передачи bootstrap. JIT-конфигурации передаются через stdin.
+Внутри гостя нет ключей управления RU1 или Aeza. Публикация использует прежние
+GitHub App и Environment загрузчика. Монитор и provision сохраняют артефакты
+`ru1-attempt-<run_id>-<attempt>-monitor` и `ru1-attempt-<run_id>-<attempt>-provision`.
 
 ## 1. Aeza и ёмкость
 
@@ -138,12 +181,12 @@ caller, включая техническую доступность `GH_APP_PRI
 | `TELEGRAM_CHAT_ID` | Числовой ID личного чата, группы или канала |
 
 Обе notification jobs работают на GitHub-hosted runner с Environment `telegram` и не получают
-Aeza credentials из Environment `aeza`. Основной workflow всегда отправляет итоговый отчёт
+Aeza credentials из Environment `aeza`. Основной workflow вне benchmark отправляет итоговый отчёт
 после своей cleanup job. Reconciler отправляет отдельный аварийный alert только если его
 `deleted_count` больше нуля. Используемый `appleboy/telegram-action` закреплён на полном commit SHA
 версии `v1.1.1`.
 
-В итоговом отчёте есть строка стоимости аренды VM текущей попытки, например
+Для RU1 отчёт указывает фиксированную оплату. Для Aeza он содержит стоимость аренды VM текущей попытки, например
 `💶 VM — €0.53`. После удаления VM cleanup читает выполненные операции Aeza `buy`/`prolong`
 для service ID этой попытки, учитывает списания с основного и бонусного баланса, вычитает
 `refund`/`compensation` и передаёт в уведомление только сумму в евроцентах.
@@ -182,8 +225,7 @@ Workflow автоматически запускается каждый час �
 Для ручной проверки открыть `Actions → Check game releases → Run workflow` на `main`. Форма
 предоставляет отдельный checkbox для каждого из семи targets. По умолчанию включены все target-чекбоксы
 и `dispatch_pipelines`, поэтому ручной запуск сразу запустит основной workflow для всех найденных новых версий.
-Поле `aeza_server` задаёт общий тариф для всех запускаемых targets; по умолчанию и в cron
-используется Aeza Charlotte Shared `CLTs-5`.
+Поле `aeza_server` задаёт тариф только при выборе Aeza. Для неё cron использует `CLTs-5`.
 
 - `action=none` — release name совпадает со status;
 - `action=would-dispatch` — найдено расхождение, но dry-run ничего не запускает;
@@ -217,6 +259,8 @@ patches chain для default language, не создавая workspace и не �
 | Input | Значение |
 | --- | --- |
 | `target` | `wot-eu` |
+| `compute_provider` | `ru1` или `aeza` |
+| `benchmark` | `false` для публикации |
 | `client_type` | `sd` |
 | `languages` | `EN` |
 | `detected_release_name` | оставить пустым |
@@ -232,7 +276,7 @@ Consumer можно включать независимо для каждого 
 оставить `publish_wot_src: true`, а два других переключателя выключить. Все три переключателя
 включены по умолчанию; если отключить все, workflow соберёт snapshot без публикации или upload.
 
-## 9. Lifecycle и аварийная очистка
+## 9. Lifecycle и аварийная очистка Aeza
 
 1. Preflight проверяет каталог, котировку, баланс и лимиты Aeza.
 2. Provision генерирует временный Ed25519 ключ, регистрирует его с `autoAssign: false`

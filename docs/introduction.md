@@ -2,7 +2,7 @@
 
 Публичный pipeline автоматической проверки, скачивания, распаковки и публикации снимков клиентов
 World of Tanks и «Мира танков». Репозиторий содержит всю основную полезную нагрузку: протоколы WGUS/LSTUS,
-download/verify, распаковку VFS, readable transforms, sealed `GameSnapshot`, временную Aeza VM
+download/verify, распаковку VFS, readable transforms, sealed `GameSnapshot`, временную VM на RU1 или Aeza
 и вызов publisher workflows. Текущее состояние и короткая история завершённых запусков публикуются
 как статическая страница GitHub Pages.
 
@@ -14,16 +14,16 @@ schedule каждый час на :23 UTC
   → для новых версий workflow_dispatch основного pipeline
 workflow_dispatch
   → очередь production-запусков GitHub Actions
-  → одна почасовая Aeza VM выбранного тарифа; одноразовый SSH bootstrap и egress-only nftables
+  → одна KVM VM на RU1 или почасовая Aeza VM, одноразовый SSH bootstrap и egress-only nftables
   → локальный systemd kill switch удаляет VM после четырёх часов
   → четыре изолированных repository-level JIT runner на этой VM
   → встроенный download job собирает полный sealed GameSnapshot
   → выбранные reusable workflows из main: wot-src, wot-gui-assets и wotstat-assets-uploader
     обрабатывают snapshot параллельно
-  → cleanup с always() удаляет runner registrations и услугу Aeza
+  → cleanup с always() удаляет runner registrations и временную VM
   → результат run записывается в status параллельно с Telegram-отчётом
   → из status и его Git-истории собирается и публикуется GitHub Pages
-  → workflow_run reconciler подтверждает удаление услуги Aeza
+  → workflow_run reconciler подтверждает удаление временной VM
 ```
 
 Snapshot не загружается в Actions artifact. Downloader и три consumer читают один абсолютный путь
@@ -41,7 +41,7 @@ Actions. Следующий запуск начинает provision после �
 | Компонент | Ответственность |
 | --- | --- |
 | `src/game_downloader` | Resolve WGUS/LSTUS, download/verify, client/VFS/readable pipeline, stubs и sealed `GameSnapshot` |
-| `.github/workflows` и `scripts` | Production entrypoint, Aeza lifecycle, четыре JIT runner, cleanup/reconciliation и отчёты |
+| `.github/workflows` и `scripts` | Production entrypoint, RU1 и Aeza lifecycle, четыре JIT runner, cleanup/reconciliation и отчёты |
 | [`wot-src`](https://github.com/wotstat/wot-src) | Reusable publication workflow, проверка snapshot и публикация исходников, XML/PO, AS3, stubs и Gameface |
 | [`wot-gui-assets`](https://github.com/wotstat/wot-gui-assets) | Reusable publication workflow, проверка snapshot и публикация `res/gui` без `.py` |
 | [`wotstat-assets-uploader`](https://github.com/wotstat/wotstat-assets-uploader) | Reusable upload workflow, проверка snapshot и загрузка временных данных в ClickHouse и S3 |
@@ -189,7 +189,7 @@ launcher-ready game installation.
 
 Точка входа —
 [`process-game-release.yml`](../.github/workflows/process-game-release.yml). Workflow всегда строит полный
-snapshot до стадии `snapshot` и предоставляет только production inputs:
+snapshot до стадии `snapshot` и принимает следующие inputs:
 
 | Input | Значение |
 | --- | --- |
@@ -197,16 +197,20 @@ snapshot до стадии `snapshot` и предоставляет только
 | `client_type` | `sd` или `hd` |
 | `languages` | Коды через запятую или отдельное значение `ALL`; по умолчанию `ALL` |
 | `detected_release_name` | Необязательная подсказка checker; в прямом ручном запуске остаётся пустой |
+| `compute_provider` | `ru1` или `aeza` |
+| `benchmark` | При `true` нет публикации, записи статуса, Pages и обычного Telegram-отчёта |
 | `aeza_server` | `CLTs-5` (по умолчанию), `MSKs-5`, `MSK-5` или `WAWs-5` |
 | `publish_wot_src` | Включить публикацию в `wot-src`; по умолчанию `true` |
 | `publish_wot_gui_assets` | Включить публикацию в `wot-gui-assets`; по умолчанию `true` |
 | `publish_wotstat_assets` | Включить временную загрузку через `wotstat-assets-uploader`; по умолчанию `true` |
 
 Каждый consumer можно независимо отключить для ручного рерана. Если отключить все три, workflow только
-соберёт и проверит snapshot, после чего удалит VM. По умолчанию используется Aeza Charlotte
+соберёт и проверит snapshot, после чего удалит VM. Для теста без изменения статуса обязательно
+включить `benchmark`. На RU1 используются 8 vCPU, 24 ГиБ RAM и одноразовый диск 200 ГиБ.
+При выборе Aeza по умолчанию используется Charlotte
 Shared `CLTs-5` за €0,53/час. Можно выбрать Moscow Shared `MSKs-5` или Warsaw Shared `WAWs-5`
 за €0,53/час либо Moscow Dedicated `MSK-5` за €0,76/час.
-Все варианты: 16 vCPU, 32 ГБ RAM, 480 ГБ NVMe, Ubuntu 24.04.
+Все тарифы Aeza имеют 16 vCPU, 32 ГБ RAM, 480 ГБ NVMe, Ubuntu 24.04.
 Provision проверяет доступность, ёмкость, применимые account limits, баланс и котировку до заказа.
 Выбор ручной; тарифы и ограничения описаны в [setup.md](setup.md#1-aeza-и-ёмкость).
 
@@ -220,8 +224,8 @@ chain для объявленной default language, затем сравнив�
 Scheduled run каждый час проверяет все семь targets и автоматически dispatch'ит основной
 pipeline для новых версий. Ручной запуск сохраняет семь независимых whitelist-чекбоксов; по
 умолчанию включены все семь targets и `dispatch_pipelines`, поэтому найденные новые версии сразу
-запускают production pipeline. Ручной `aeza_server` передаётся во все targets.
-Cron использует `CLTs-5`.
+запускают production pipeline. Ручные `compute_provider` и `aeza_server` передаются во все targets.
+Cron использует `UNPACK_PROVIDER` и тариф `CLTs-5` при выборе Aeza.
 Для dry-run нужно явно выключить `dispatch_pipelines`.
 
 При разрешённом dispatch checker сначала исключает уже ожидающий или работающий pipeline того же
@@ -327,7 +331,12 @@ ID. Затем GitHub Git Database API создаёт один final version com
 
 ## Cleanup и безопасность
 
-Aeza API key хранится в Environment `aeza` и root-файле `0600` на временной VM:
+На RU1 контроллер с проверкой GitHub OIDC создаёт одну временную VM на хосте,
+выдаёт ей общий для четырёх runner диск и проверяет владельца перед удалением.
+При аварии workflow отдельный таймер на RU1 удаляет VM вместе с диском.
+Ключ управления RU1 доступен только на GitHub-hosted runner в Environment `ru1`.
+
+Для Aeza API key хранится в Environment `aeza` и root-файле `0600` на временной VM:
 это общий ключ аккаунта, ограничить его одним сервером нельзя. Bootstrap загружается
 через одноразовый SSH-ключ; до запуска runner systemd вооружает четырёхчасовой timer,
 а nftables закрывает ingress. SSH-ключ удаляется, SSH отключается.
@@ -345,8 +354,8 @@ Cleanup выполняется с `always()` и подтверждает `delete
 
 ## Настройка и проверка
 
-Полная настройка Aeza, GitHub App, Environments, variables и Telegram описана в
-[`setup.md`](setup.md). `Process game release` сразу создаёт тарифицируемые ресурсы;
+Полная настройка RU1, Aeza, GitHub App, Environments, variables и Telegram описана в
+[`setup.md`](setup.md). `Process game release` при выборе Aeza создаёт тарифицируемые ресурсы.
 `Check game releases` по умолчанию dispatch'ит production pipeline для найденных новых версий.
 
 ```text
