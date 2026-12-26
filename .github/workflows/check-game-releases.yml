@@ -4,13 +4,21 @@ run-name: >-
   ${{ github.event_name == 'schedule' && 'scheduled dispatch'
       || inputs.dispatch_pipelines && 'manual dispatch'
       || 'dry-run' }}
-  · Aeza ${{ inputs.aeza_server || 'CLTs-5' }} · @${{ github.actor }}
+  · ${{ (inputs.compute_provider || vars.UNPACK_PROVIDER || 'aeza') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · @${{ github.actor }}
 
 on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
+      compute_provider:
+        description: Compute provider
+        required: true
+        default: aeza
+        type: choice
+        options:
+          - ru1
+          - aeza
       aeza_server:
         description: Aeza server plan for dispatched pipelines
         required: true
@@ -71,6 +79,7 @@ permissions:
   contents: read
 
 env:
+  COMPUTE_PROVIDER: ${{ inputs.compute_provider || vars.UNPACK_PROVIDER || 'aeza' }}
   AEZA_SERVER: ${{ inputs.aeza_server || 'CLTs-5' }}
 
 concurrency:
@@ -260,6 +269,7 @@ jobs:
             --field target="${TARGET}" \
             --field client_type=sd \
             --field languages=ALL \
+            --field compute_provider="${COMPUTE_PROVIDER}" \
             --field aeza_server="${AEZA_SERVER}" \
             --field detected_release_name="${RELEASE_NAME}" \
             --field publish_wot_src=true \

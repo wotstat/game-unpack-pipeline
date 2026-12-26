@@ -359,6 +359,8 @@ def test_workflows_keep_consumers_and_aeza_cleanup() -> None:
         "languages",
         "detected_release_name",
         "aeza_server",
+        "benchmark",
+        "compute_provider",
         "publish_wot_src",
         "publish_wot_gui_assets",
         "publish_wotstat_assets",
@@ -369,7 +371,9 @@ def test_workflows_keep_consumers_and_aeza_cleanup() -> None:
     assert jobs["publish-wotstat-assets"]["secrets"] == "inherit"
     assert jobs["cleanup"]["if"].startswith("always()")
     assert all(
-        jobs[job]["environment"] == "aeza" for job in ("provision", "queue-watchdog", "cleanup")
+        jobs[job]["environment"] == "${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}"
+        and jobs[job]["permissions"]["id-token"] == "write"
+        for job in ("provision", "queue-watchdog", "cleanup")
     )
     reconciler = yaml.safe_load(
         (ROOT / ".github/workflows/reconcile-release-resources.yml").read_text()
@@ -531,7 +535,11 @@ def test_all_manual_workflows_offer_the_same_server_choices_and_default(workflow
     )
     server_expression = "${{ inputs.aeza_server || 'CLTs-5' }}"
     assert document["env"]["AEZA_SERVER"] == server_expression
-    assert server_expression in document["run-name"]
+    assert "inputs.aeza_server || 'CLTs-5'" in document["run-name"]
+    assert document[True]["workflow_dispatch"]["inputs"]["compute_provider"]["options"] == [
+        "ru1",
+        "aeza",
+    ]
 
 
 def test_failed_ssh_bootstrap_redacts_encoded_secret_files() -> None:

@@ -159,7 +159,7 @@ def test_workflow_cost_is_best_effort_and_aeza_key_stays_out_of_telegram() -> No
     jobs = yaml.safe_load(path.read_text())["jobs"]
     cleanup = jobs["cleanup"]
     step = next(s for s in cleanup["steps"] if s.get("id") == "cost")
-    assert step["if"] == "always()"
+    assert step["if"] == "always() && inputs.compute_provider != 'ru1'"
     assert step["continue-on-error"] is True
     assert step["timeout-minutes"] == 2
     assert step["env"]["BILLING_SERVICE_IDS"] == "${{ steps.cleanup.outputs.billing_service_ids }}"

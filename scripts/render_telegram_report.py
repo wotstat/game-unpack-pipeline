@@ -68,6 +68,8 @@ def _commit_url(owner: str, repository: str, commit_sha: str) -> str | None:
 
 
 def _cost_line(environment: Mapping[str, str]) -> str:
+    if environment.get("COMPUTE_PROVIDER") == "ru1":
+        return "🖥 RU1 · KVM · без почасовой оплаты"
     state = environment.get("VM_COST_STATE", "")
     cents = environment.get("VM_COST_CENTS", "")
     if state not in {"final", "accrued"} or re.fullmatch(r"[0-9]{1,12}", cents) is None:

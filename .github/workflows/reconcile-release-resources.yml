@@ -25,22 +25,52 @@ permissions:
   contents: read
 
 concurrency:
-  group: aeza-reconciliation-${{ inputs.source_run_id || github.event.workflow_run.id }}-${{ inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
+  group: vm-reconciliation-${{ inputs.source_run_id || github.event.workflow_run.id }}-${{ inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 jobs:
-  reconcile:
-    name: Reconcile source run
+  source:
+    name: Identify source provider
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      provider: ${{ steps.lookup.outputs.provider }}
+    steps:
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run_id || github.event.workflow_run.id }}
+          ATTEMPT: ${{ inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT")"
+          jq -e '.path == ".github/workflows/process-game-release.yml" and .event == "workflow_dispatch"' <<<"$run" >/dev/null
+          provider=aeza
+          if [[ "$(jq -r '.display_title | split(" · ")[2]' <<<"$run")" == RU1 ]]; then
+            provider=ru1
+          fi
+          echo "provider=$provider" >> "$GITHUB_OUTPUT"
+
+  reconcile:
+    name: Reconcile source run
+    needs: source
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: aeza
+    environment: ${{ needs.source.outputs.provider }}
     outputs:
       deleted_count: ${{ steps.cleanup.outputs.deleted_count }}
     env:
+      COMPUTE_PROVIDER: ${{ needs.source.outputs.provider }}
       SOURCE_RUN_ATTEMPT: ${{ inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id || github.event.workflow_run.id }}
     steps:
@@ -64,6 +94,9 @@ jobs:
         id: cleanup
         env:
           GITHUB_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          RU1_CONTROL_KEY: ${{ secrets.RU1_CONTROL_KEY }}
+          RU1_CONTROL_HOST: ${{ secrets.RU1_CONTROL_HOST }}
+          RU1_KNOWN_HOSTS: ${{ secrets.RU1_KNOWN_HOSTS }}
           AEZA_API_KEY: ${{ secrets.AEZA_API_KEY }}
         run: |
           set -Eeuo pipefail

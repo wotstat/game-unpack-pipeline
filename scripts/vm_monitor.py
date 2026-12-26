@@ -1,4 +1,4 @@
-"""Monitor the hourly Aeza VM until downloader and enabled consumers finish."""
+"""Monitor the temporary VM until downloader and enabled consumers finish."""
 
 from __future__ import annotations
 
@@ -95,9 +95,9 @@ def write_report(path: Path, reason: str) -> None:
         json.dumps(
             {
                 "schema_version": 1,
-                "provider": "aeza",
-                "product": lifecycle.selected_product().name,
-                "payment_term": "hour",
+                "provider": "ru1" if lifecycle.is_ru1() else "aeza",
+                "product": "KVM" if lifecycle.is_ru1() else lifecycle.selected_product().name,
+                "payment_term": "fixed" if lifecycle.is_ru1() else "hour",
                 "reason": reason,
                 "observed_at": now(),
             },
@@ -118,8 +118,8 @@ def provision(arguments: argparse.Namespace) -> None:
 
 
 def watch(arguments: argparse.Namespace) -> None:
-    product = lifecycle.selected_product()
-    config = lifecycle.AezaConfig.from_environment()
+    product = None if lifecycle.is_ru1() else lifecycle.selected_product()
+    config = None if lifecycle.is_ru1() else lifecycle.AezaConfig.from_environment()
     identity = lifecycle.build_identity(arguments.instance_key)
     token = lifecycle.require_environment("GITHUB_WATCH_TOKEN")
     absolute = datetime.fromisoformat(lifecycle.require_environment("AEZA_VM_DEADLINE"))
@@ -142,6 +142,13 @@ def watch(arguments: argparse.Namespace) -> None:
                 if vm_jobs_finished(jobs, identity, consumers):
                     reason = "jobs_completed"
                     return
+                if config is None:
+                    if lifecycle.ru1_request(identity, "status") != "running":
+                        reason = "vm_unavailable"
+                        lifecycle.write_output("cancel_required", "true")
+                        return
+                    time.sleep(min(60, max(0, deadline - time.monotonic())))
+                    continue
                 server = lifecycle.get_server(config, arguments.server_id)
             except lifecycle.TransientLifecycleError:
                 time.sleep(min(30, max(0, deadline - time.monotonic())))

@@ -98,7 +98,7 @@ def test_every_completed_pipeline_records_status_in_default_branch() -> None:
         "publish-wotstat-assets",
         "cleanup",
     }
-    assert job["if"] == "always()"
+    assert job["if"] == "always() && !inputs.benchmark"
     assert job["permissions"] == {"actions": "read", "contents": "write"}
     assert job["concurrency"] == {
         "group": "release-status-${{ github.repository }}",

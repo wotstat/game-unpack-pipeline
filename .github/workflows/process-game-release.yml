@@ -1,5 +1,5 @@
 name: Process game release
-run-name: Release · ${{ inputs.target }} · ${{ inputs.client_type }} · ${{ inputs.languages }} · Aeza ${{ inputs.aeza_server || 'CLTs-5' }} · @${{ github.actor }}
+run-name: Release · ${{ inputs.target }} · ${{ (inputs.compute_provider || 'aeza') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · ${{ inputs.client_type }} · ${{ inputs.languages }} · ${{ inputs.benchmark && 'benchmark' || 'production' }} · @${{ github.actor }}
 
 on:
   workflow_dispatch:
@@ -35,6 +35,14 @@ on:
         required: false
         default: ""
         type: string
+      compute_provider:
+        description: Compute provider
+        required: true
+        default: aeza
+        type: choice
+        options:
+          - ru1
+          - aeza
       aeza_server:
         description: Aeza server plan
         required: true
@@ -45,6 +53,11 @@ on:
           - MSK-5
           - WAWs-5
           - CLTs-5
+      benchmark:
+        description: Unpack only (skip publication, status and Telegram)
+        required: true
+        default: false
+        type: boolean
       publish_wot_src:
         description: Publish the snapshot to wot-src
         required: true
@@ -69,6 +82,7 @@ concurrency:
 
 env:
   PYTHONUNBUFFERED: "1"
+  COMPUTE_PROVIDER: ${{ inputs.compute_provider || 'aeza' }}
   AEZA_SERVER: ${{ inputs.aeza_server || 'CLTs-5' }}
 
 jobs:
@@ -76,7 +90,10 @@ jobs:
     name: Provision (manual-${{ github.run_id }}-${{ github.run_attempt }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: aeza
+    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       emergency_self_destruct_at: ${{ steps.provision.outputs.emergency_self_destruct_at }}
       resource_key: ${{ steps.provision.outputs.resource_key }}
@@ -117,18 +134,21 @@ jobs:
           GITHUB_PUBLIC_TOKEN: ${{ github.token }}
           INSTANCE_KEY: manual-${{ github.run_id }}-${{ github.run_attempt }}
           RUNNER_ONLINE_TIMEOUT_SECONDS: "600"
+          RU1_CONTROL_KEY: ${{ secrets.RU1_CONTROL_KEY }}
+          RU1_CONTROL_HOST: ${{ secrets.RU1_CONTROL_HOST }}
+          RU1_KNOWN_HOSTS: ${{ secrets.RU1_KNOWN_HOSTS }}
           AEZA_API_KEY: ${{ secrets.AEZA_API_KEY }}
         run: >-
           python3 -m scripts.vm_monitor provision
           --instance-key "${INSTANCE_KEY}"
-          --report "${RUNNER_TEMP}/aeza-attempt/provision.json"
+          --report "${RUNNER_TEMP}/vm-attempt/provision.json"
 
       - name: Upload VM provision report
         if: always()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: aeza-attempt-${{ github.run_id }}-${{ github.run_attempt }}-provision
-          path: ${{ runner.temp }}/aeza-attempt/provision.json
+          name: ${{ env.COMPUTE_PROVIDER }}-attempt-${{ github.run_id }}-${{ github.run_attempt }}-provision
+          path: ${{ runner.temp }}/vm-attempt/provision.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -192,7 +212,12 @@ jobs:
                     for entry in json.load(sys.stdin)["nftables"] if "chain" in entry}
           assert all(chains[name]["policy"] == "drop" for name in ("input", "forward"))
           '
-          test "$(sudo stat --format=%a /etc/gup-emergency-self-destruct.json)" = 600
+          if [[ "$COMPUTE_PROVIDER" == ru1 ]]; then
+            sudo test ! -e /etc/gup-emergency-self-destruct.json
+            systemctl cat gup-emergency-self-destruct.service | grep -q 'systemctl --no-block poweroff'
+          else
+            test "$(sudo stat --format=%a /etc/gup-emergency-self-destruct.json)" = 600
+          fi
           sudo test ! -s /root/.ssh/authorized_keys
           systemctl show gup-emergency-self-destruct.timer --property=NextElapseUSecRealtime
 
@@ -364,8 +389,9 @@ jobs:
     needs: provision
     runs-on: ubuntu-latest
     timeout-minutes: 260
-    environment: aeza
+    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
     permissions:
+      id-token: write
       actions: write
       contents: read
     steps:
@@ -402,23 +428,26 @@ jobs:
           GITHUB_WATCH_TOKEN: ${{ github.token }}
           INSTANCE_KEY: manual-${{ github.run_id }}-${{ github.run_attempt }}
           SERVER_ID: ${{ needs.provision.outputs.server_id }}
+          RU1_CONTROL_KEY: ${{ secrets.RU1_CONTROL_KEY }}
+          RU1_CONTROL_HOST: ${{ secrets.RU1_CONTROL_HOST }}
+          RU1_KNOWN_HOSTS: ${{ secrets.RU1_KNOWN_HOSTS }}
           AEZA_API_KEY: ${{ secrets.AEZA_API_KEY }}
           AEZA_VM_DEADLINE: ${{ needs.provision.outputs.emergency_self_destruct_at }}
-          PUBLISH_WOT_SRC: ${{ inputs.publish_wot_src }}
-          PUBLISH_WOT_GUI_ASSETS: ${{ inputs.publish_wot_gui_assets }}
-          PUBLISH_WOTSTAT_ASSETS: ${{ inputs.publish_wotstat_assets }}
+          PUBLISH_WOT_SRC: ${{ !inputs.benchmark && inputs.publish_wot_src }}
+          PUBLISH_WOT_GUI_ASSETS: ${{ !inputs.benchmark && inputs.publish_wot_gui_assets }}
+          PUBLISH_WOTSTAT_ASSETS: ${{ !inputs.benchmark && inputs.publish_wotstat_assets }}
         run: >-
           python3 -m scripts.vm_monitor watch
           --instance-key "${INSTANCE_KEY}"
           --server-id "${SERVER_ID}"
-          --report "${RUNNER_TEMP}/aeza-attempt/monitor.json"
+          --report "${RUNNER_TEMP}/vm-attempt/monitor.json"
 
       - name: Upload VM monitoring report
         if: always()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: aeza-attempt-${{ github.run_id }}-${{ github.run_attempt }}-monitor
-          path: ${{ runner.temp }}/aeza-attempt/monitor.json
+          name: ${{ env.COMPUTE_PROVIDER }}-attempt-${{ github.run_id }}-${{ github.run_attempt }}-monitor
+          path: ${{ runner.temp }}/vm-attempt/monitor.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -432,6 +461,9 @@ jobs:
           WOT_SRC_RUNNER_ID: ${{ needs.provision.outputs.wot_src_runner_id }}
           WOTSTAT_ASSETS_RUNNER_ID: ${{ needs.provision.outputs.wotstat_assets_runner_id }}
           SERVER_ID: ${{ needs.provision.outputs.server_id }}
+          RU1_CONTROL_KEY: ${{ secrets.RU1_CONTROL_KEY }}
+          RU1_CONTROL_HOST: ${{ secrets.RU1_CONTROL_HOST }}
+          RU1_KNOWN_HOSTS: ${{ secrets.RU1_KNOWN_HOSTS }}
           AEZA_API_KEY: ${{ secrets.AEZA_API_KEY }}
         run: >-
           python3 scripts/runner_lifecycle.py cleanup
@@ -454,7 +486,7 @@ jobs:
 
   publish-wot-src:
     name: Publish wot-src (manual-${{ github.run_id }}-${{ github.run_attempt }})
-    if: inputs.publish_wot_src && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
+    if: inputs.benchmark != true && inputs.publish_wot_src && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
     needs:
       - provision
       - download
@@ -472,7 +504,7 @@ jobs:
 
   publish-wot-gui-assets:
     name: Publish wot-gui-assets (manual-${{ github.run_id }}-${{ github.run_attempt }})
-    if: inputs.publish_wot_gui_assets && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
+    if: inputs.benchmark != true && inputs.publish_wot_gui_assets && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
     needs:
       - provision
       - download
@@ -490,7 +522,7 @@ jobs:
 
   publish-wotstat-assets:
     name: Upload wotstat assets (manual-${{ github.run_id }}-${{ github.run_attempt }})
-    if: inputs.publish_wotstat_assets && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
+    if: inputs.benchmark != true && inputs.publish_wotstat_assets && needs.download.result == 'success' && needs.download.outputs.snapshot_path != ''
     needs:
       - provision
       - download
@@ -517,7 +549,10 @@ jobs:
       - publish-wotstat-assets
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: aeza
+    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       deleted_count: ${{ steps.cleanup.outputs.deleted_count }}
       vm_cost_cents: ${{ steps.cost.outputs.vm_cost_cents }}
@@ -536,7 +571,7 @@ jobs:
           repositories: game-unpack-pipeline
           permission-administration: write
 
-      - name: Delete runner and Aeza resources
+      - name: Delete runner and VM resources
         if: always()
         id: cleanup
         env:
@@ -547,6 +582,9 @@ jobs:
           WOT_SRC_RUNNER_ID: ${{ needs.provision.outputs.wot_src_runner_id }}
           WOTSTAT_ASSETS_RUNNER_ID: ${{ needs.provision.outputs.wotstat_assets_runner_id }}
           SERVER_ID: ${{ needs.provision.outputs.server_id }}
+          RU1_CONTROL_KEY: ${{ secrets.RU1_CONTROL_KEY }}
+          RU1_CONTROL_HOST: ${{ secrets.RU1_CONTROL_HOST }}
+          RU1_KNOWN_HOSTS: ${{ secrets.RU1_KNOWN_HOSTS }}
           AEZA_API_KEY: ${{ secrets.AEZA_API_KEY }}
         run: >-
           python3 scripts/runner_lifecycle.py cleanup
@@ -558,7 +596,7 @@ jobs:
           --server-id "${SERVER_ID}"
 
       - name: Read this VM's billed rental cost
-        if: always()
+        if: always() && inputs.compute_provider != 'ru1'
         id: cost
         continue-on-error: true
         timeout-minutes: 2
@@ -570,7 +608,7 @@ jobs:
 
   record-status:
     name: Record pipeline status (manual-${{ github.run_id }}-${{ github.run_attempt }})
-    if: always()
+    if: always() && !inputs.benchmark
     needs:
       - provision
       - download
@@ -709,7 +747,7 @@ jobs:
 
   notify:
     name: Telegram report (manual-${{ github.run_id }}-${{ github.run_attempt }})
-    if: always()
+    if: always() && !inputs.benchmark
     needs:
       - provision
       - download

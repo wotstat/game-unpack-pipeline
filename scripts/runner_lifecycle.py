@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provision and reconcile one hourly Aeza VM and four isolated JIT runners."""
+"""Provision and reconcile one Aeza or RU1 VM and four isolated JIT runners."""
 
 from __future__ import annotations
 
@@ -313,13 +313,13 @@ def delete_ssh_keys(config: AezaConfig, identity: ResourceIdentity, deleted: lis
 
 def render_bootstrap(
     identity: ResourceIdentity,
-    config: AezaConfig,
+    config: AezaConfig | None,
     server_id: str,
     deadline: datetime,
     runner_package: tuple[str, str, str],
     jit_configs: Mapping[str, str],
     *,
-    product: AezaProduct,
+    product: AezaProduct | None,
 ) -> str:
     import base64
 
@@ -343,7 +343,7 @@ def render_bootstrap(
         + template
     )
     timer = f"""[Unit]
-Description=Four-hour Aeza VM lifetime
+Description=Four-hour unpack VM lifetime
 [Timer]
 OnCalendar={deadline.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")}
 AccuracySec=1s
@@ -367,20 +367,31 @@ TimeoutStartSec=120s
 """
     files = {
         "/usr/local/sbin/bootstrap-actions-runner": bootstrap,
-        "/usr/local/sbin/gup-emergency-self-destruct": Path(__file__)
-        .with_name("emergency_self_destruct.py")
-        .read_text(),
-        "/etc/gup-emergency-self-destruct.json": json.dumps(
+        "/etc/systemd/system/gup-emergency-self-destruct.timer": timer,
+    }
+    if config is None and product is None:
+        # The independent host reaper also enforces this deadline.
+        service = """[Unit]
+Description=Power off the expired unpack guest
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block poweroff
+"""
+    elif config is not None and product is not None:
+        files["/usr/local/sbin/gup-emergency-self-destruct"] = (
+            Path(__file__).with_name("emergency_self_destruct.py").read_text()
+        )
+        files["/etc/gup-emergency-self-destruct.json"] = json.dumps(
             {
                 "api_key": config.api_key,
                 "server_id": server_id,
                 "server_name": identity.server_name,
                 "product_id": product.product_id,
             }
-        ),
-        "/etc/systemd/system/gup-emergency-self-destruct.service": service,
-        "/etc/systemd/system/gup-emergency-self-destruct.timer": timer,
-    }
+        )
+    else:
+        raise LifecycleError("Inconsistent bootstrap provider")
+    files["/etc/systemd/system/gup-emergency-self-destruct.service"] = service
     # SSH carries files over stdin; neither credentials nor JIT data enter argv,
     # provider user-data, artifacts, or command output.
     encoded = base64.b64encode(json.dumps(files).encode()).decode()
@@ -569,13 +580,90 @@ def ssh_bootstrap(
             )
 
 
+def is_ru1() -> bool:
+    provider = os.environ.get("COMPUTE_PROVIDER", "aeza")
+    if provider not in ("aeza", "ru1"):
+        raise LifecycleError("Unknown compute provider")
+    return provider == "ru1"
+
+
+def ru1_request(identity: ResourceIdentity, operation: str, **fields: object) -> str:
+    """Only submit to the pinned, forced-command endpoint from a hosted job."""
+    if identity.instance_key != f"manual-{identity.run_id}-{identity.run_attempt}":
+        raise LifecycleError("RU1 attempt does not match instance key")
+    url = require_environment("ACTIONS_ID_TOKEN_REQUEST_URL")
+    url += ("&" if "?" in url else "?") + "audience=gup-ru1"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": "Bearer " + require_environment("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            token = json.load(response)["value"]
+    except (OSError, ValueError, KeyError, http.client.HTTPException):
+        raise TransientLifecycleError("RU1 OIDC token unavailable") from None
+    add_mask(token)
+    host = str(ipaddress.IPv4Address(require_environment("RU1_CONTROL_HOST")))
+    message = json.dumps(dict(op=operation, key=identity.instance_key, token=token, **fields))
+    with tempfile.TemporaryDirectory(prefix="gup-ru1-") as directory:
+        private = Path(directory) / "key"
+        known_hosts = Path(directory) / "known_hosts"
+        private.touch(mode=0o600)
+        private.write_text(require_environment("RU1_CONTROL_KEY") + "\n")
+        known_hosts.write_text(require_environment("RU1_KNOWN_HOSTS") + "\n")
+        try:
+            result = subprocess.run(
+                [
+                    "ssh",
+                    "-T",
+                    "-F",
+                    "/dev/null",
+                    "-i",
+                    str(private),
+                    "-oBatchMode=yes",
+                    "-oIdentitiesOnly=yes",
+                    "-oConnectTimeout=12",
+                    "-oServerAliveInterval=15",
+                    "-oServerAliveCountMax=3",
+                    "-oHostKeyAlias=gup-ru1",
+                    "-oStrictHostKeyChecking=yes",
+                    "-oUserKnownHostsFile=" + str(known_hosts),
+                    "gup-control@" + host,
+                ],
+                input=message + "\n",
+                capture_output=True,
+                text=True,
+                timeout=320 if operation == "create" else 60,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise TransientLifecycleError("RU1 control transport unavailable") from None
+    reply = result.stdout.strip()
+    if result.returncode == 255:
+        raise TransientLifecycleError("RU1 SSH connection failed")
+    if (
+        result.returncode
+        or reply
+        not in {
+            "create": {"created"},
+            "status": {"running", "absent"},
+            "delete": {"deleted", "absent"},
+        }[operation]
+    ):
+        reason = reply if re.fullmatch(r"error:[a-zA-Z0-9_-]{1,60}", reply) else "invalid response"
+        raise LifecycleError(f"RU1 {operation} failed ({reason})")
+    return reply
+
+
 def provision(arguments: argparse.Namespace) -> None:
-    product = selected_product()
-    config = AezaConfig.from_environment()
+    config = None if is_ru1() else AezaConfig.from_environment()
+    product = None if is_ru1() else selected_product()
     identity = build_identity(arguments.instance_key)
     app_token = require_environment("GITHUB_APP_TOKEN")
     public_token = require_environment("GITHUB_PUBLIC_TOKEN")
-    add_mask(config.api_key)
+    if config:
+        add_mask(config.api_key)
     write_output("resource_key", identity.instance_key)
     write_output("server_name", identity.server_name)
     write_output("runner_scope_label", identity.scope_label)
@@ -583,42 +671,48 @@ def provision(arguments: argparse.Namespace) -> None:
         runner = identity.runner(role)
         write_output(role.replace("-", "_") + "_runner_name", runner.name)
         write_output(role.replace("-", "_") + "_runner_label", runner.label)
-    preflight(config, product)
+    if config and product:
+        preflight(config, product)
     package = resolve_runner_package(app_token, public_token)
     write_output("runner_version", package[2])
     deadline = (datetime.now(UTC) + timedelta(hours=4)).replace(microsecond=0)
     write_output("emergency_self_destruct_at", deadline.isoformat())
-    with tempfile.TemporaryDirectory(prefix="gup-aeza-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="gup-vm-") as temporary:
+        server_id = identity.instance_key
+        address = ""
         private_key = Path(temporary) / "id_ed25519"
-        run_command(
-            [
-                "ssh-keygen",
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                identity.descriptor,
-                "-f",
-                str(private_key),
-            ]
-        )
-        _, key, _ = config.request(
-            "POST",
-            "services/ssh-keys",
-            body={
-                "name": identity.base_name,
-                "publicKey": private_key.with_suffix(".pub").read_text().strip(),
-                "autoAssign": False,
-            },
-            expected_statuses=(200, 201),
-        )
-        key_id = str(key["id"])
-        write_output("ssh_key_id", key_id)
-        server_id = create_server(config, identity, key_id, product)
-        write_output("server_id", server_id)
-        address = wait_for_server_active(config, identity, server_id, product)
+        if config and product:
+            run_command(
+                [
+                    "ssh-keygen",
+                    "-q",
+                    "-t",
+                    "ed25519",
+                    "-N",
+                    "",
+                    "-C",
+                    identity.descriptor,
+                    "-f",
+                    str(private_key),
+                ]
+            )
+            _, key, _ = config.request(
+                "POST",
+                "services/ssh-keys",
+                body={
+                    "name": identity.base_name,
+                    "publicKey": private_key.with_suffix(".pub").read_text().strip(),
+                    "autoAssign": False,
+                },
+                expected_statuses=(200, 201),
+            )
+            key_id = str(key["id"])
+            write_output("ssh_key_id", key_id)
+            server_id = create_server(config, identity, key_id, product)
+            write_output("server_id", server_id)
+            address = wait_for_server_active(config, identity, server_id, product)
+        else:
+            write_output("server_id", server_id)
         configs: dict[str, str] = {}
         runners: dict[str, str] = {}
         for role in ROLES:
@@ -628,14 +722,23 @@ def provision(arguments: argparse.Namespace) -> None:
             write_output(role.replace("-", "_") + "_runner_id", runner_id)
         bootstrap_error: BootstrapOutcomeUnknownError | None = None
         try:
-            ssh_bootstrap(
-                address,
-                private_key,
-                render_bootstrap(
-                    identity, config, server_id, deadline, package, configs, product=product
-                ),
-                sensitive_values=(config.api_key, *configs.values()),
+            payload = render_bootstrap(
+                identity, config, server_id, deadline, package, configs, product=product
             )
+            if config:
+                ssh_bootstrap(
+                    address,
+                    private_key,
+                    payload,
+                    sensitive_values=(config.api_key, *configs.values()),
+                )
+            else:
+                try:
+                    ru1_request(
+                        identity, "create", deadline=int(deadline.timestamp()), bootstrap=payload
+                    )
+                except TransientLifecycleError as error:
+                    raise BootstrapOutcomeUnknownError("RU1 submission outcome unknown") from error
         except BootstrapOutcomeUnknownError as error:
             bootstrap_error = error
             print(f"::warning::{error}")
@@ -655,13 +758,15 @@ def provision(arguments: argparse.Namespace) -> None:
             if bootstrap_error is not None:
                 raise LifecycleError(f"{bootstrap_error}; {error}") from error
             raise
-    append_summary("## Ephemeral Aeza runner")
-    append_summary(f"- {product.location} {product.mode} {product.name}; hourly billing")
+    if product:
+        append_summary("## Ephemeral Aeza runner")
+        append_summary(f"- {product.location} {product.mode} {product.name}; hourly billing")
+    else:
+        append_summary("## RU1 · ephemeral KVM guest · 8 vCPU · 24 GiB RAM · 200 GiB disk")
     append_summary(f"- Emergency deletion deadline: `{deadline.isoformat()}`")
 
 
 def cleanup(arguments: argparse.Namespace) -> None:
-    config = AezaConfig.from_environment()
     identity = build_identity(
         arguments.instance_key, run_id=arguments.run_id, run_attempt=arguments.run_attempt
     )
@@ -670,26 +775,25 @@ def cleanup(arguments: argparse.Namespace) -> None:
     deleted: list[str] = []
     billing_service_ids: set[str] = set()
     vm_deleted = False
-    # Delete billed resources first. One failed GitHub call must never prevent
-    # the cloud cleanup, and a cloud failure must not skip runner cleanup.
+    # Provider and runner cleanup must succeed independently.
     try:
-        delete_servers(
-            config,
-            identity,
-            arguments.server_id,
-            deleted_resources=deleted,
-            billing_service_ids=billing_service_ids,
-        )
-    except Exception as error:  # continue every cleanup despite a malformed provider response
-        failures.append(str(error) if isinstance(error, LifecycleError) else type(error).__name__)
-    else:
-        vm_deleted = True
-        try:
-            delete_ssh_keys(config, identity, deleted)
-        except Exception as error:
-            failures.append(
-                str(error) if isinstance(error, LifecycleError) else type(error).__name__
+        if is_ru1():
+            if ru1_request(identity, "delete") == "deleted":
+                deleted.append("ru1:" + identity.instance_key)
+            vm_deleted = True
+        else:
+            config = AezaConfig.from_environment()
+            delete_servers(
+                config,
+                identity,
+                arguments.server_id,
+                deleted_resources=deleted,
+                billing_service_ids=billing_service_ids,
             )
+            vm_deleted = True
+            delete_ssh_keys(config, identity, deleted)
+    except Exception as error:
+        failures.append(str(error) if isinstance(error, LifecycleError) else type(error).__name__)
     if not app_token:
         failures.append("GitHub App token unavailable; runner reconciliation is still required")
     for role in ROLES if app_token else ():
@@ -710,7 +814,7 @@ def cleanup(arguments: argparse.Namespace) -> None:
     append_summary(f"- Resources deleted: `{len(deleted)}`")
     if failures:
         raise LifecycleError("Cleanup incomplete: " + " | ".join(failures))
-    print("Cleanup confirmed: Aeza service deleted and runner registrations removed")
+    print("Cleanup confirmed: VM deleted and runner registrations removed")
 
 
 class LifecycleError(RuntimeError):
