@@ -214,7 +214,7 @@ jobs:
           '
           if [[ "$COMPUTE_PROVIDER" == ru1 ]]; then
             sudo test ! -e /etc/gup-emergency-self-destruct.json
-            systemctl cat gup-emergency-self-destruct.service | grep -q 'systemctl --no-block poweroff'
+            sudo grep -Fxq 'ExecStart=/usr/bin/systemctl --no-block poweroff' /etc/systemd/system/gup-emergency-self-destruct.service
           else
             test "$(sudo stat --format=%a /etc/gup-emergency-self-destruct.json)" = 600
           fi
