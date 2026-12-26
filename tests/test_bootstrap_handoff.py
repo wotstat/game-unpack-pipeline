@@ -11,7 +11,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -65,13 +64,15 @@ def test_real_openssh_waits_for_key_installation_and_reuses_one_authenticated_co
         executable.chmod(0o755)
         monkeypatch.setenv("PATH", str(executable.parent) + os.pathsep + os.environ["PATH"])
         monkeypatch.setattr(lifecycle, "SSH_READINESS_TIMEOUT_SECONDS", 3)
-        monkeypatch.setattr(time, "sleep", lambda seconds: sleep(min(seconds, 0.05)))
 
-        def install_key() -> None:
-            sleep(0.5)
-            authorized.write_text((root / "client.pub").read_text())
+        # Install the key only after sshd has observed the first attempt.
+        # A fixed delay races Python/SSH startup on a cold machine.
+        def retry_delay(seconds: float) -> None:
+            if "Failed publickey" in (root / "sshd.log").read_text():
+                authorized.write_text((root / "client.pub").read_text())
+            sleep(min(seconds, 0.05))
 
-        installer = threading.Thread(target=install_key)
+        monkeypatch.setattr(time, "sleep", retry_delay)
         received = root / "received"
         with (root / "sshd.log").open("w+") as log:
             server = subprocess.Popen([sshd, "-D", "-e", "-f", str(config)], stdout=log, stderr=log)
@@ -83,15 +84,12 @@ def test_real_openssh_waits_for_key_installation_and_reuses_one_authenticated_co
                     if "privilege separation directory" in details:
                         pytest.skip("Local sshd privilege-separation directory is unavailable")
                     pytest.fail("Local sshd did not start: " + details)
-                installer.start()
                 lifecycle.ssh_bootstrap(
                     "vm.example.invalid",
                     root / "client",
                     "printf %s fixture-payload >> " + shlex.quote(str(received)),
                 )
             finally:
-                if installer.ident is not None:
-                    installer.join(timeout=2)
                 server.terminate()
                 server.wait(timeout=3)
             log.seek(0)
