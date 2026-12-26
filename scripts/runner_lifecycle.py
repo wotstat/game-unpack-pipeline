@@ -737,7 +737,12 @@ def provision(arguments: argparse.Namespace) -> None:
             else:
                 try:
                     ru1_request(
-                        identity, "create", deadline=int(deadline.timestamp()), bootstrap=payload
+                        identity,
+                        "create",
+                        deadline=int(deadline.timestamp()),
+                        bootstrap=payload,
+                        runner_version=package[2],
+                        runner_digest=package[1],
                     )
                 except TransientLifecycleError as error:
                     raise BootstrapOutcomeUnknownError("RU1 submission outcome unknown") from error

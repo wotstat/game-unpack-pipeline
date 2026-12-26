@@ -50,18 +50,22 @@ install -d -m 0755 /etc/ssh/sshd_config.d
 printf '%s\n' 'PasswordAuthentication no' 'PermitRootLogin no' >/etc/ssh/sshd_config.d/00-gup.conf
 systemctl disable ssh.socket ssh.service
 
-echo "gup-bootstrap: downloading GitHub Actions Runner ${RUNNER_VERSION}"
+echo "gup-bootstrap: preparing GitHub Actions Runner ${RUNNER_VERSION}"
 install -d -m 0755 "${RUNNER_TEMPLATE_DIR}" "${RUNNERS_ROOT}"
-curl \
-  --fail \
-  --location \
-  --proto '=https' \
-  --retry 5 \
-  --retry-all-errors \
-  --silent \
-  --show-error \
-  --output "${RUNNER_ARCHIVE}" \
-  "${RUNNER_DOWNLOAD_URL}"
+if [[ -f /opt/runner.tar.gz ]] && printf '%s  /opt/runner.tar.gz\n' "${RUNNER_SHA256}" | sha256sum --check --status; then
+  mv /opt/runner.tar.gz "${RUNNER_ARCHIVE}"
+else
+  curl \
+    --fail \
+    --location \
+    --proto '=https' \
+    --retry 5 \
+    --retry-all-errors \
+    --silent \
+    --show-error \
+    --output "${RUNNER_ARCHIVE}" \
+    "${RUNNER_DOWNLOAD_URL}"
+fi
 
 printf '%s  %s\n' "${RUNNER_SHA256}" "${RUNNER_ARCHIVE}" | sha256sum --check --strict
 tar --extract --gzip --file "${RUNNER_ARCHIVE}" --directory "${RUNNER_TEMPLATE_DIR}"

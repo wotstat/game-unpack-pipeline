@@ -242,14 +242,19 @@ jobs:
           "${apt[@]}" clean
           "${privileged[@]}" rm -rf /var/lib/apt/lists/*
 
-          echo "Downloading FFDec from the GitHub release"
           ffdec_root="${RUNNER_TEMP}/ffdec"
           ffdec_archive="${RUNNER_TEMP}/ffdec.zip"
-          curl --fail --location --silent --show-error \
-            --retry 5 --retry-all-errors --retry-max-time 900 \
-            --speed-limit 131072 --speed-time 30 --connect-timeout 20 --max-time 300 \
-            "https://github.com/jindrapetrik/jpexs-decompiler/releases/download/version${FFDEC_VERSION}/ffdec_${FFDEC_VERSION}.zip" \
-            --output "${ffdec_archive}"
+          if [[ -f /opt/ffdec.zip ]] && echo "${FFDEC_SHA256}  /opt/ffdec.zip" | sha256sum --check --status; then
+            echo "Using verified FFDec archive"
+            cp /opt/ffdec.zip "${ffdec_archive}"
+          else
+            echo "Downloading FFDec from the GitHub release"
+            curl --fail --location --silent --show-error \
+              --retry 5 --retry-all-errors --retry-max-time 900 \
+              --speed-limit 131072 --speed-time 30 --connect-timeout 20 --max-time 300 \
+              "https://github.com/jindrapetrik/jpexs-decompiler/releases/download/version${FFDEC_VERSION}/ffdec_${FFDEC_VERSION}.zip" \
+              --output "${ffdec_archive}"
+          fi
           echo "${FFDEC_SHA256}  ${ffdec_archive}" | sha256sum --check --strict
           mkdir -p "${ffdec_root}"
           unzip -q "${ffdec_archive}" -d "${ffdec_root}"
