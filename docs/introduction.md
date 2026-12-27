@@ -197,7 +197,7 @@ snapshot до стадии `snapshot` и принимает следующие i
 | `client_type` | `sd` или `hd` |
 | `languages` | Коды через запятую или отдельное значение `ALL`; по умолчанию `ALL` |
 | `detected_release_name` | Необязательная подсказка checker; в прямом ручном запуске остаётся пустой |
-| `compute_provider` | `ru1` или `aeza` |
+| `compute_provider` | `ru1` (по умолчанию) или `aeza` |
 | `benchmark` | При `true` нет публикации, записи статуса, Pages и обычного Telegram-отчёта |
 | `aeza_server` | `CLTs-5` (по умолчанию), `MSKs-5`, `MSK-5` или `WAWs-5` |
 | `publish_wot_src` | Включить публикацию в `wot-src`; по умолчанию `true` |

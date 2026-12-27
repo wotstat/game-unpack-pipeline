@@ -4,7 +4,7 @@ run-name: >-
   ${{ github.event_name == 'schedule' && 'scheduled dispatch'
       || inputs.dispatch_pipelines && 'manual dispatch'
       || 'dry-run' }}
-  · ${{ (inputs.compute_provider || vars.UNPACK_PROVIDER || 'aeza') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · @${{ github.actor }}
+  · ${{ (inputs.compute_provider || vars.UNPACK_PROVIDER || 'ru1') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · @${{ github.actor }}
 
 on:
   schedule:
@@ -14,7 +14,7 @@ on:
       compute_provider:
         description: Compute provider
         required: true
-        default: aeza
+        default: ru1
         type: choice
         options:
           - ru1
@@ -79,7 +79,7 @@ permissions:
   contents: read
 
 env:
-  COMPUTE_PROVIDER: ${{ inputs.compute_provider || vars.UNPACK_PROVIDER || 'aeza' }}
+  COMPUTE_PROVIDER: ${{ inputs.compute_provider || vars.UNPACK_PROVIDER || 'ru1' }}
   AEZA_SERVER: ${{ inputs.aeza_server || 'CLTs-5' }}
 
 concurrency:

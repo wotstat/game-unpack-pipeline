@@ -1,5 +1,5 @@
 name: Process game release
-run-name: Release · ${{ inputs.target }} · ${{ (inputs.compute_provider || 'aeza') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · ${{ inputs.client_type }} · ${{ inputs.languages }} · ${{ inputs.benchmark && 'benchmark' || 'production' }} · @${{ github.actor }}
+run-name: Release · ${{ inputs.target }} · ${{ (inputs.compute_provider || 'ru1') == 'ru1' && 'RU1' || format('Aeza {0}', inputs.aeza_server || 'CLTs-5') }} · ${{ inputs.client_type }} · ${{ inputs.languages }} · ${{ inputs.benchmark && 'benchmark' || 'production' }} · @${{ github.actor }}
 
 on:
   workflow_dispatch:
@@ -38,7 +38,7 @@ on:
       compute_provider:
         description: Compute provider
         required: true
-        default: aeza
+        default: ru1
         type: choice
         options:
           - ru1
@@ -82,7 +82,7 @@ concurrency:
 
 env:
   PYTHONUNBUFFERED: "1"
-  COMPUTE_PROVIDER: ${{ inputs.compute_provider || 'aeza' }}
+  COMPUTE_PROVIDER: ${{ inputs.compute_provider || 'ru1' }}
   AEZA_SERVER: ${{ inputs.aeza_server || 'CLTs-5' }}
 
 jobs:
@@ -90,7 +90,7 @@ jobs:
     name: Provision (manual-${{ github.run_id }}-${{ github.run_attempt }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
+    environment: ${{ inputs.compute_provider == 'aeza' && 'aeza' || 'ru1' }}
     permissions:
       contents: read
       id-token: write
@@ -395,7 +395,7 @@ jobs:
     needs: provision
     runs-on: ubuntu-latest
     timeout-minutes: 260
-    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
+    environment: ${{ inputs.compute_provider == 'aeza' && 'aeza' || 'ru1' }}
     permissions:
       id-token: write
       actions: write
@@ -555,7 +555,7 @@ jobs:
       - publish-wotstat-assets
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: ${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}
+    environment: ${{ inputs.compute_provider == 'aeza' && 'aeza' || 'ru1' }}
     permissions:
       contents: read
       id-token: write
@@ -602,7 +602,7 @@ jobs:
           --server-id "${SERVER_ID}"
 
       - name: Read this VM's billed rental cost
-        if: always() && inputs.compute_provider != 'ru1'
+        if: always() && inputs.compute_provider == 'aeza'
         id: cost
         continue-on-error: true
         timeout-minutes: 2

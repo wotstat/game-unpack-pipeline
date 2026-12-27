@@ -371,7 +371,7 @@ def test_workflows_keep_consumers_and_aeza_cleanup() -> None:
     assert jobs["publish-wotstat-assets"]["secrets"] == "inherit"
     assert jobs["cleanup"]["if"].startswith("always()")
     assert all(
-        jobs[job]["environment"] == "${{ inputs.compute_provider == 'ru1' && 'ru1' || 'aeza' }}"
+        jobs[job]["environment"] == "${{ inputs.compute_provider == 'aeza' && 'aeza' || 'ru1' }}"
         and jobs[job]["permissions"]["id-token"] == "write"
         for job in ("provision", "queue-watchdog", "cleanup")
     )
@@ -528,6 +528,9 @@ def test_all_manual_workflows_offer_the_same_server_choices_and_default(workflow
     choice = document[True]["workflow_dispatch"]["inputs"]["aeza_server"]
     assert choice["type"] == "choice"
     assert choice["default"] == lifecycle.DEFAULT_AEZA_SERVER
+    assert document[True]["workflow_dispatch"]["inputs"]["compute_provider"]["default"] == "ru1"
+    if workflow_name == "check-game-releases":
+        assert "vars.UNPACK_PROVIDER || 'ru1'" in document["env"]["COMPUTE_PROVIDER"]
     assert (
         choice["options"]
         == list(lifecycle.AEZA_PRODUCTS)

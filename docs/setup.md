@@ -6,9 +6,9 @@
 
 ## RU1 и выбор площадки
 
-В обеих формах параметр `compute_provider` выбирает `ru1` или `aeza`.
+В обеих формах `compute_provider` по умолчанию равен `ru1`. Для почасового запуска выбрать `aeza`.
 Cron использует repository variable `UNPACK_PROVIDER`. Если она отсутствует, используется
-`aeza`. Чтобы вернуть расписание на Aeza, задать `UNPACK_PROVIDER=aeza`. Это влияет
+`ru1`. Чтобы вернуть расписание на Aeza, задать `UNPACK_PROVIDER=aeza`. Это влияет
 только на будущие проверки. Автоматического заказа платной VM после ошибки RU1 нет.
 
 Для пробного запуска выбрать `Process game release` на main, `compute_provider=ru1`,

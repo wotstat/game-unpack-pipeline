@@ -73,7 +73,7 @@ workflow или отдельный репозиторий и не перенос
   inputs, все семь target-inputs и `dispatch_pipelines: true` по умолчанию. Реальный dispatch всегда
   использует default branch, `sd`, `ALL` и все три snapshot consumer. Ручные `compute_provider` и
   `aeza_server` передаются во все запускаемые targets. Cron читает `UNPACK_PROVIDER`,
-  при отсутствии переменной использует Aeza. Тариф для Aeza в cron — `CLTs-5`.
+  при отсутствии переменной использует RU1. Ручной запуск также по умолчанию на RU1. Тариф для Aeza в cron — `CLTs-5`.
 - RU1 использует KVM, одноразовый qcow2, 8 vCPU, 24 ГиБ RAM и диск 200 ГиБ.
   Только hosted jobs управления получают Environment `ru1` и OIDC. Контроллер и
   независимый reaper в `../server-config/ru1-unpack`. Не передавать ключи хоста
